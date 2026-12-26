@@ -1,0 +1,92 @@
+# Reusable: secret scan, file hygiene (pre-commit), Renovate config. For every repo.
+# Lint looks at the files a PR (or push) changes; the weekly/manual run looks at every
+# file and only reports (it does not fail the run).
+name: basics
+
+on:
+  workflow_call:
+    inputs:
+      ci-ref:
+        description: Ref of altneu4/ci-workflows for its defaults and tools (keep equal to the tag you call).
+        type: string
+        default: v1
+
+permissions:
+  contents: read
+
+env:
+  GITLEAKS_IMAGE: "ghcr.io/gitleaks/gitleaks:v8.21.2"  # renovate: docker
+
+jobs:
+  secrets:
+    name: secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$EVENT" =~ ^(pull_request|push)$ && -n "$BASE" && ! "$BASE" =~ ^0+$ ]] \
+             && git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            args=(git /repo --log-opts="$BASE..HEAD")
+          else
+            args=(dir /repo)
+          fi
+          # Same uid as the checkout, so git inside the container trusts /repo.
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" "$GITLEAKS_IMAGE" \
+            "${args[@]}" --redact --no-banner --verbose
+
+  lint:
+    name: lint (pre-commit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v6
+        with:
+          repository: altneu4/ci-workflows
+          ref: ${{ inputs.ci-ref }}
+          path: .ci
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r .ci/tools/requirements.txt
+      - name: pre-commit (changed files; every file on the weekly run)
+        continue-on-error: ${{ github.event_name == 'schedule' }}
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          cfg=.pre-commit-config.yaml
+          [[ -f "$cfg" ]] || cfg=.ci/defaults/pre-commit.yaml
+          echo "Using $cfg"
+          if [[ "$EVENT" =~ ^(pull_request|push)$ && -n "$BASE" && ! "$BASE" =~ ^0+$ ]] \
+             && git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            pre-commit run --config "$cfg" --from-ref "$BASE" --to-ref HEAD --show-diff-on-failure --color always
+          else
+            pre-commit run --config "$cfg" --all-files --show-diff-on-failure --color always
+          fi
+
+  renovate:
+    name: renovate config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - id: find
+        run: |
+          f="$(ls renovate.json renovate.json5 .github/renovate.json .renovaterc.json 2>/dev/null | head -1 || true)"
+          echo "file=$f" >>"$GITHUB_OUTPUT"
+          [[ -n "$f" ]] || echo "No Renovate config in this repo."
+      - if: steps.find.outputs.file != ''
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - if: steps.find.outputs.file != ''
+        env:
+          FILE: ${{ steps.find.outputs.file }}
+        run: npx --yes --package renovate -- renovate-config-validator --strict "$FILE"

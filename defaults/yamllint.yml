@@ -1,0 +1,22 @@
+# Used when a repo has no .yamllint.yml of its own (same rules as homelab-iac).
+extends: default
+
+ignore: |
+  .ci/
+  node_modules/
+  **/charts/*/templates/
+
+rules:
+  line-length: disable
+  document-start: disable
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: disable
+  braces:
+    max-spaces-inside: 1
+  indentation:
+    spaces: consistent
+    indent-sequences: consistent
+  truthy:
+    allowed-values: ["true", "false", "yes", "no", "on"]
+    check-keys: false

@@ -1,0 +1,79 @@
+# Reusable: ruff, the project's tests, and pip-audit of its dependencies.
+# The project is installed in its own venv, so the tools are not audited with it.
+name: python
+
+on:
+  workflow_call:
+    inputs:
+      ci-ref:
+        description: Ref of altneu4/ci-workflows for its tools (keep equal to the tag you call).
+        type: string
+        default: v1
+      python-version:
+        type: string
+        default: "3.13"
+      working-directory:
+        description: Folder with the Python project (pyproject.toml or requirements.txt).
+        type: string
+        default: "."
+      ruff-format:
+        description: Also require ruff format (off until a repo has been formatted once).
+        type: boolean
+        default: false
+      tests:
+        description: Run pytest when tests exist.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: python (ruff, tests, pip-audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: altneu4/ci-workflows
+          ref: ${{ inputs.ci-ref }}
+          path: .ci
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Tools
+        run: pip install -r "$GITHUB_WORKSPACE/.ci/tools/requirements.txt"
+      - name: ruff check
+        run: ruff check --output-format=github --exclude .ci .
+      - name: ruff format
+        if: inputs.ruff-format
+        run: ruff format --check --exclude .ci .
+      - name: Install the project (own venv)
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          py="$RUNNER_TEMP/venv/bin/python"
+          "$py" -m pip install --quiet --upgrade pip
+          if [[ -f pyproject.toml ]]; then
+            "$py" -m pip install -e ".[dev]" || "$py" -m pip install -e ".[test]" || "$py" -m pip install -e .
+          fi
+          for f in requirements.txt requirements-dev.txt requirements-test.txt; do
+            if [[ -f "$f" ]]; then "$py" -m pip install -r "$f"; fi
+          done
+      - name: Tests
+        if: inputs.tests
+        run: |
+          py="$RUNNER_TEMP/venv/bin/python"
+          if [[ -d tests || -d test ]] || compgen -G "test_*.py" >/dev/null || compgen -G "*_test.py" >/dev/null; then
+            "$py" -m pytest --version >/dev/null 2>&1 || "$py" -m pip install --quiet pytest
+            "$py" -m pytest -q
+          else
+            echo "No tests found."
+          fi
+      - name: pip-audit (the project's dependencies)
+        env:
+          PIPAPI_PYTHON_LOCATION: ${{ runner.temp }}/venv/bin/python
+        run: pip-audit --skip-editable --progress-spinner off

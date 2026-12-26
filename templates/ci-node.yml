@@ -1,0 +1,41 @@
+# Node/web project (weekly-pickem, santa-gng, www-tbslam). Drop the docker job if there is no Dockerfile.
+# Copy to .github/workflows/ci.yml in the repo, then require the "ci-ok" check on main.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 10 * * 1"  # Mondays: lint every file (reports only)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  basics:
+    uses: altneu4/ci-workflows/.github/workflows/basics.yml@v1
+
+  node:
+    uses: altneu4/ci-workflows/.github/workflows/node.yml@v1
+
+  docker:
+    uses: altneu4/ci-workflows/.github/workflows/docker.yml@v1
+
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [basics, node, docker]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed or was skipped
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if grep -qE '"(failure|cancelled)"' <<<"$RESULTS"; then exit 1; fi

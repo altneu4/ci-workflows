@@ -1,0 +1,79 @@
+# Reusable: Kubernetes manifests. yamllint (changed files), kubeconform schema check
+# (every manifest, CRDs from the datree catalog), kube-linter (reports until made blocking).
+name: k8s
+
+on:
+  workflow_call:
+    inputs:
+      ci-ref:
+        description: Ref of altneu4/ci-workflows for its defaults (keep equal to the tag you call).
+        type: string
+        default: v1
+      kubernetes-version:
+        description: Cluster version to validate against.
+        type: string
+        default: "1.36.0"
+      kube-linter-blocking:
+        description: Fail the run on kube-linter findings (off until the first report is reviewed).
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  KUBECONFORM_IMAGE: "ghcr.io/yannh/kubeconform:v0.6.7"  # renovate: docker
+  KUBE_LINTER_IMAGE: "docker.io/stackrox/kube-linter:v0.7.1"  # renovate: docker
+
+jobs:
+  manifests:
+    name: k8s (yamllint, kubeconform, kube-linter)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v6
+        with:
+          repository: altneu4/ci-workflows
+          ref: ${{ inputs.ci-ref }}
+          path: .ci
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Manifests in this repo
+        run: |
+          git ls-files | grep -E '\.ya?ml$' | grep -vE '^\.github/' \
+            | xargs -r grep -lE '^kind:' | xargs -r grep -lE '^apiVersion:' >"$RUNNER_TEMP/manifests.txt" || true
+          echo "$(wc -l <"$RUNNER_TEMP/manifests.txt") manifest file(s)"
+      - name: yamllint (changed files; every file on the weekly run)
+        continue-on-error: ${{ github.event_name == 'schedule' }}
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          pip install --quiet "yamllint==1.38.0"
+          cfg=.yamllint.yml; [[ -f "$cfg" ]] || cfg=.ci/defaults/yamllint.yml
+          all=true
+          if [[ "$EVENT" =~ ^(pull_request|push)$ && -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then all=false; fi
+          mapfile -t files < <(bash .ci/scripts/changed-files.sh "$BASE" "$all" '\.ya?ml$')
+          if [[ ${#files[@]} -eq 0 ]]; then echo "No changed YAML."; exit 0; fi
+          yamllint -c "$cfg" --strict "${files[@]}"
+      - name: kubeconform (schemas for Kubernetes ${{ inputs.kubernetes-version }})
+        env:
+          K8S: ${{ inputs.kubernetes-version }}
+        run: |
+          if [[ ! -s "$RUNNER_TEMP/manifests.txt" ]]; then echo "No manifests."; exit 0; fi
+          mapfile -t files <"$RUNNER_TEMP/manifests.txt"
+          docker run --rm -v "$PWD:/src:ro" -w /src "$KUBECONFORM_IMAGE" \
+            -kubernetes-version "$K8S" -strict -summary -output text -ignore-missing-schemas \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            "${files[@]}"
+      - name: kube-linter
+        continue-on-error: ${{ !inputs.kube-linter-blocking || github.event_name == 'schedule' }}
+        run: |
+          if [[ ! -s "$RUNNER_TEMP/manifests.txt" ]]; then echo "No manifests."; exit 0; fi
+          cfg=.kube-linter.yaml; [[ -f "$cfg" ]] || cfg=.ci/defaults/kube-linter.yaml
+          mapfile -t files <"$RUNNER_TEMP/manifests.txt"
+          docker run --rm -v "$PWD:/src:ro" -w /src "$KUBE_LINTER_IMAGE" lint --config "$cfg" "${files[@]}"

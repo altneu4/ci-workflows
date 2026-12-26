@@ -1,0 +1,18 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>altneu4/renovate-config"],
+  "pre-commit": {
+    "enabled": true
+  },
+  "customManagers": [
+    {
+      "description": "Tool images pinned in the shared workflows: lines ending in '# renovate: docker'.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/.+\\.ya?ml$/"],
+      "matchStrings": [
+        "\"(?:docker\\.io/)?(?<depName>[a-z0-9][a-z0-9./_-]*):(?<currentValue>[^\"\\s]+)\"\\s*# renovate: docker"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ]
+}

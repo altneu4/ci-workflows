@@ -1,0 +1,45 @@
+# CI for ci-workflows itself: actionlint on the shared workflows, and the basics workflow
+# run against this repo with its own (not yet tagged) defaults.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ACTIONLINT_IMAGE: "docker.io/rhysd/actionlint:1.7.12"  # renovate: docker
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker run --rm -v "$PWD:/repo" -w /repo "$ACTIONLINT_IMAGE" -color
+
+  basics:
+    uses: ./.github/workflows/basics.yml
+    with:
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [actionlint, basics]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed or was skipped
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if grep -qE '"(failure|cancelled)"' <<<"$RESULTS"; then exit 1; fi

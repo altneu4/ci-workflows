@@ -1,0 +1,56 @@
+# Reusable: PowerShell. Every script must parse; PSScriptAnalyzer (Error, Warning) on the
+# changed files, every file on the weekly run (reports only). A repo can add its own
+# PSScriptAnalyzerSettings.psd1 at the root.
+name: powershell
+
+on:
+  workflow_call:
+    inputs:
+      ci-ref:
+        description: Ref of altneu4/ci-workflows for its scripts (keep equal to the tag you call).
+        type: string
+        default: v1
+
+permissions:
+  contents: read
+
+jobs:
+  powershell:
+    name: powershell (parse, PSScriptAnalyzer)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v6
+        with:
+          repository: altneu4/ci-workflows
+          ref: ${{ inputs.ci-ref }}
+          path: .ci
+      - name: Every script parses
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($f in git ls-files '*.ps1' '*.psm1' '*.psd1') {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $bad++; foreach ($e in $errors) { "::error file=$f,line=$($e.Extent.StartLineNumber)::$($e.Message)" } }
+          }
+          if ($bad) { exit 1 } else { 'All scripts parse.' }
+      - name: PSScriptAnalyzer (changed files; every file on the weekly run)
+        shell: pwsh
+        continue-on-error: ${{ github.event_name == 'schedule' }}
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.23.0 -Scope CurrentUser -Force
+          $all = if ($env:EVENT -in 'pull_request', 'push' -and $env:BASE -and $env:BASE -notmatch '^0+$') { 'false' } else { 'true' }
+          $files = @(bash .ci/scripts/changed-files.sh "$env:BASE" $all '\.ps(m?1|d1)$')
+          if (-not $files) { 'No changed PowerShell.'; exit 0 }
+          $settings = @{}
+          if (Test-Path PSScriptAnalyzerSettings.psd1) { $settings.Settings = './PSScriptAnalyzerSettings.psd1' }
+          $results = $files | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Severity Error, Warning @settings }
+          $results | Format-Table ScriptName, Line, Severity, RuleName, Message -AutoSize -Wrap | Out-String -Width 220
+          if ($results) { exit 1 }

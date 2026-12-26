@@ -1,0 +1,105 @@
+# Reusable: every Dockerfile in the repo is linted (hadolint), built, and scanned (Trivy).
+# Trivy fails the run only when the PR (or push) changed that image's folder; otherwise
+# it reports, so an old base-image finding does not block unrelated work.
+name: docker
+
+on:
+  workflow_call:
+    inputs:
+      ci-ref:
+        description: Ref of altneu4/ci-workflows for its scripts (keep equal to the tag you call).
+        type: string
+        default: v1
+
+permissions:
+  contents: read
+
+env:
+  HADOLINT_IMAGE: "docker.io/hadolint/hadolint:v2.17.0"  # renovate: docker
+  TRIVY_IMAGE: "docker.io/aquasec/trivy:0.67.2"  # renovate: docker
+
+jobs:
+  find:
+    name: find Dockerfiles
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.find.outputs.images }}
+      count: ${{ steps.find.outputs.count }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: find
+        run: |
+          images="$(git ls-files | grep -E '(^|/)Dockerfile[^/]*$' | while read -r f; do
+            ctx="$(dirname "$f")"
+            name="$(basename "$(realpath "$ctx")")"
+            [[ "$(basename "$f")" == Dockerfile ]] || name="$name-$(basename "$f" | sed 's/^Dockerfile[.-]*//')"
+            jq -cn --arg f "$f" --arg c "$ctx" --arg n "$(echo "$name" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9.\n-' '-')" \
+              '{file: $f, context: $c, name: $n}'
+          done | jq -cs .)"
+          echo "images=$images" >>"$GITHUB_OUTPUT"
+          echo "count=$(jq length <<<"$images")" >>"$GITHUB_OUTPUT"
+          jq . <<<"$images"
+
+  image:
+    name: image ${{ matrix.name }} (hadolint, build, Trivy)
+    needs: find
+    if: needs.find.outputs.count != '0'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.find.outputs.images) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v6
+        with:
+          repository: altneu4/ci-workflows
+          ref: ${{ inputs.ci-ref }}
+          path: .ci
+      - name: hadolint
+        env:
+          FILE: ${{ matrix.file }}
+        run: docker run --rm -v "$PWD:/src:ro" -w /src "$HADOLINT_IMAGE" hadolint "$FILE"
+      - name: Did this change touch the image?
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CTX: ${{ matrix.context }}
+        run: |
+          own=false
+          if [[ "$EVENT" =~ ^(pull_request|push)$ && -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then
+            prefix="$CTX/"; [[ "$CTX" == "." ]] && prefix=""
+            if bash .ci/scripts/changed-files.sh "$BASE" false "^${prefix//./\\.}" | grep -q .; then own=true; fi
+          fi
+          echo "own=$own" >>"$GITHUB_OUTPUT"
+          echo "Trivy blocks: $own"
+      - name: build
+        env:
+          FILE: ${{ matrix.file }}
+          CTX: ${{ matrix.context }}
+          NAME: ${{ matrix.name }}
+        run: docker build -f "$FILE" -t "ci/$NAME:test" "$CTX"
+      - name: Trivy (HIGH/CRITICAL with a fix)
+        continue-on-error: ${{ github.event_name == 'schedule' || steps.scope.outputs.own != 'true' }}
+        env:
+          CTX: ${{ matrix.context }}
+          NAME: ${{ matrix.name }}
+        run: |
+          docker save "ci/$NAME:test" -o "$RUNNER_TEMP/image.tar"
+          ignore=()
+          if [[ -f "$CTX/.trivyignore" ]]; then ignore=(--ignorefile "/src/$CTX/.trivyignore"); fi
+          docker run --rm -v "$RUNNER_TEMP:/in" -v "$PWD:/src:ro" "$TRIVY_IMAGE" \
+            image --input /in/image.tar --scanners vuln \
+            --severity HIGH,CRITICAL --ignore-unfixed "${ignore[@]}" \
+            --format json --output /in/trivy.json
+          jq -r '.Results[]? | .Target as $t | .Vulnerabilities[]?
+                 | [.Severity, .VulnerabilityID, "\(.PkgName) \(.InstalledVersion) -> \(.FixedVersion)", (.PkgPath // $t)]
+                 | @tsv' "$RUNNER_TEMP/trivy.json" | sort -u >"$RUNNER_TEMP/findings.tsv"
+          count="$(wc -l <"$RUNNER_TEMP/findings.tsv")"
+          if [[ "$count" -eq 0 ]]; then echo "No HIGH/CRITICAL findings with a fix."; exit 0; fi
+          column -t -s $'\t' "$RUNNER_TEMP/findings.tsv"
+          echo "::warning title=$NAME image::$count HIGH/CRITICAL finding(s) with a fix available"
+          exit 1
