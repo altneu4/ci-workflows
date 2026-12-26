@@ -48,7 +48,15 @@ jobs:
         run: pip install "ruff==$RUFF_VERSION" "pip-audit==$PIP_AUDIT_VERSION"
       - name: ruff check
         if: inputs.ruff
-        run: ruff check --output-format=github .
+        run: |
+          # A ruff config in this folder or the repo root decides the rules; without one, only
+          # the classic set (syntax errors, undefined names, unused imports/variables).
+          sel=(--select E4,E7,E9,F)
+          for d in . "$GITHUB_WORKSPACE"; do
+            if [[ -f "$d/ruff.toml" || -f "$d/.ruff.toml" ]] || grep -qs '^\[tool\.ruff' "$d/pyproject.toml"; then sel=(); fi
+          done
+          if [[ ${#sel[@]} -eq 0 ]]; then echo "Using the repo's ruff config."; else echo "No ruff config: classic rules (E4, E7, E9, F)."; fi
+          ruff check --output-format=github "${sel[@]}" .
       - name: ruff format
         if: inputs.ruff && inputs.ruff-format
         run: ruff format --check .

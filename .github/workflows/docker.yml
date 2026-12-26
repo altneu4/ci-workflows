@@ -62,7 +62,15 @@ jobs:
       - name: hadolint
         env:
           FILE: ${{ matrix.file }}
-        run: docker run --rm -v "$PWD:/src:ro" -w /src "$HADOLINT_IMAGE" hadolint "$FILE"
+        run: |
+          # The repo's own .hadolint.yaml wins; otherwise the homelab-iac defaults: fail on
+          # warnings and errors, OS package versions (apt, apk) not pinned.
+          cfg=()
+          if [[ ! -f .hadolint.yaml && ! -f .hadolint.yml ]]; then
+            printf '%s\n' 'failure-threshold: warning' 'ignored:' '  - DL3008' '  - DL3018' >"$RUNNER_TEMP/hadolint.yaml"
+            cfg=(--config /cfg/hadolint.yaml)
+          fi
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP:/cfg:ro" -w /src "$HADOLINT_IMAGE" hadolint "${cfg[@]}" "$FILE"
       - name: Did this change touch the image?
         id: scope
         env:
