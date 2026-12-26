@@ -77,14 +77,28 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           CTX: ${{ matrix.context }}
+          FILE: ${{ matrix.file }}
         run: |
+          # Touched = the Dockerfile, a .trivyignore, or what goes into the image: everything
+          # under its own folder, or, when the context is the repo root, the COPY/ADD sources.
           own=false
           if [[ "$EVENT" =~ ^(pull_request|push)$ && -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then
-            prefix="$CTX/"; [[ "$CTX" == "." ]] && prefix=""
             if ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
               own=true   # base not in the checkout: err toward blocking
-            elif git diff --name-only "$BASE"...HEAD | grep -q -- "^${prefix}"; then
-              own=true
+            else
+              changed="$(git diff --name-only "$BASE"...HEAD)"
+              if grep -qxF -e "$FILE" -e .trivyignore -e "$CTX/.trivyignore" <<<"$changed"; then
+                own=true
+              elif [[ "$CTX" != "." ]]; then
+                if grep -q -- "^$CTX/" <<<"$changed"; then own=true; fi
+              else
+                while read -r src; do
+                  src="${src#./}"; src="${src%/}"
+                  if [[ -n "$src" ]] && grep -qE -- "^${src//./\\.}(/|$)" <<<"$changed"; then own=true; fi
+                done < <(grep -E '^[[:space:]]*(COPY|ADD)[[:space:]]' "$FILE" | grep -v -- '--from=' \
+                         | sed -E 's/^[[:space:]]*(COPY|ADD)[[:space:]]+//; s/--[a-z-]+=[^[:space:]]+[[:space:]]+//g' \
+                         | awk '{ for (i = 1; i < NF; i++) print $i }')
+              fi
             fi
           fi
           echo "own=$own" >>"$GITHUB_OUTPUT"
