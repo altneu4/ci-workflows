@@ -16,9 +16,11 @@ run looks at every file and only reports, and a `ci-ok` job is the one required 
 | `node.yml` | lockfile install, then the `lint`/`typecheck`/`test`/`build` scripts that exist, production audit |
 | `powershell.yml` | every script parses, PSScriptAnalyzer |
 
-Defaults used when a repo has none of its own: `defaults/` (pre-commit, yamllint,
-kube-linter). Tool pins: `tools/requirements.txt` and the `# renovate: docker` image
-lines in the workflows; Renovate updates both.
+Self-contained: the workflows fetch nothing from this repo at run time, so it can stay
+private (Settings, Actions, Access: "Accessible from repositories owned by altneu4").
+Defaults used when a repo has none of its own (pre-commit, yamllint, kube-linter configs)
+are written by the workflow steps. Tool pins are the `# renovate: docker` and
+`# renovate: pypi <package>` lines in the workflows; Renovate updates them.
 
 ## Use in a repo
 
@@ -44,10 +46,9 @@ git push -f origin v1
 ```
 
 Every repo's next run uses it. For a breaking change, tag `v2` and move repos over one
-at a time. The `ci-ref` input defaults to `v1`; it must match the tag the repo calls.
+at a time.
 
 ## One-time setup
 
-- Make this repo **public**: it holds no secrets, and other repos (and the workflows'
-  own checkout of `defaults/`) can then use it without extra tokens.
-- Add it to the Renovate GitHub App installation, so its pins stay current.
+- Settings, Actions, General, Access: "Accessible from repositories owned by altneu4".
+- Add the repo to the Renovate GitHub App installation, so its pins stay current.

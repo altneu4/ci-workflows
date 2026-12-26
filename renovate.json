@@ -1,6 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>altneu4/renovate-config"],
+  "extends": [
+    "github>altneu4/renovate-config"
+  ],
   "pre-commit": {
     "enabled": true
   },
@@ -8,11 +10,35 @@
     {
       "description": "Tool images pinned in the shared workflows: lines ending in '# renovate: docker'.",
       "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/.+\\.ya?ml$/"],
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.ya?ml$/"
+      ],
       "matchStrings": [
         "\"(?:docker\\.io/)?(?<depName>[a-z0-9][a-z0-9./_-]*):(?<currentValue>[^\"\\s]+)\"\\s*# renovate: docker"
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "description": "Python tools pinned in the shared workflows: lines ending in '# renovate: pypi <package>'.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "\"(?<currentValue>[^\"\\s]+)\"\\s*# renovate: pypi (?<depName>[A-Za-z0-9._-]+)"
+      ],
+      "datasourceTemplate": "pypi"
+    },
+    {
+      "description": "pre-commit hook revs in the default config written by basics.yml.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/basics\\.yml$/"
+      ],
+      "matchStrings": [
+        "repo: https://github\\.com/(?<depName>[^/\\s]+/[^/\\s]+)\\s+rev: (?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "github-tags"
     }
   ]
 }

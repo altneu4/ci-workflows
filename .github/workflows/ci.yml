@@ -1,5 +1,5 @@
 # CI for ci-workflows itself: actionlint on the shared workflows, and the basics workflow
-# run against this repo with its own (not yet tagged) defaults.
+# run against this repo.
 name: ci
 
 on:
@@ -28,8 +28,6 @@ jobs:
 
   basics:
     uses: ./.github/workflows/basics.yml
-    with:
-      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
   ci-ok:
     name: ci-ok

@@ -5,11 +5,6 @@ name: docker
 
 on:
   workflow_call:
-    inputs:
-      ci-ref:
-        description: Ref of altneu4/ci-workflows for its scripts (keep equal to the tag you call).
-        type: string
-        default: v1
 
 permissions:
   contents: read
@@ -53,11 +48,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: actions/checkout@v6
-        with:
-          repository: altneu4/ci-workflows
-          ref: ${{ inputs.ci-ref }}
-          path: .ci
       - name: hadolint
         env:
           FILE: ${{ matrix.file }}
@@ -72,7 +62,11 @@ jobs:
           own=false
           if [[ "$EVENT" =~ ^(pull_request|push)$ && -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then
             prefix="$CTX/"; [[ "$CTX" == "." ]] && prefix=""
-            if bash .ci/scripts/changed-files.sh "$BASE" false "^${prefix//./\\.}" | grep -q .; then own=true; fi
+            if ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+              own=true   # base not in the checkout: err toward blocking
+            elif git diff --name-only "$BASE"...HEAD | grep -q -- "^${prefix}"; then
+              own=true
+            fi
           fi
           echo "own=$own" >>"$GITHUB_OUTPUT"
           echo "Trivy blocks: $own"

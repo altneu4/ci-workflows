@@ -5,10 +5,6 @@ name: k8s
 on:
   workflow_call:
     inputs:
-      ci-ref:
-        description: Ref of altneu4/ci-workflows for its defaults (keep equal to the tag you call).
-        type: string
-        default: v1
       kubernetes-version:
         description: Cluster version to validate against.
         type: string
@@ -24,6 +20,7 @@ permissions:
 env:
   KUBECONFORM_IMAGE: "ghcr.io/yannh/kubeconform:v0.6.7"  # renovate: docker
   KUBE_LINTER_IMAGE: "docker.io/stackrox/kube-linter:v0.7.1"  # renovate: docker
+  YAMLLINT_VERSION: "1.38.0"  # renovate: pypi yamllint
 
 jobs:
   manifests:
@@ -33,11 +30,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: actions/checkout@v6
-        with:
-          repository: altneu4/ci-workflows
-          ref: ${{ inputs.ci-ref }}
-          path: .ci
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -46,17 +38,46 @@ jobs:
           git ls-files | grep -E '\.ya?ml$' | grep -vE '^\.github/' \
             | xargs -r grep -lE '^kind:' | xargs -r grep -lE '^apiVersion:' >"$RUNNER_TEMP/manifests.txt" || true
           echo "$(wc -l <"$RUNNER_TEMP/manifests.txt") manifest file(s)"
+      - name: Default configs (used when the repo has none of its own)
+        run: |
+          cat >"$RUNNER_TEMP/yamllint.yml" <<'CFG'
+          extends: default
+          ignore: |
+            node_modules/
+            **/charts/*/templates/
+          rules:
+            line-length: disable
+            document-start: disable
+            comments:
+              min-spaces-from-content: 1
+            comments-indentation: disable
+            braces:
+              max-spaces-inside: 1
+            indentation:
+              spaces: consistent
+              indent-sequences: consistent
+            truthy:
+              allowed-values: ["true", "false", "yes", "no", "on"]
+              check-keys: false
+          CFG
+          cat >"$RUNNER_TEMP/kube-linter.yaml" <<'CFG'
+          checks:
+            addAllBuiltIn: false
+          CFG
       - name: yamllint (changed files; every file on the weekly run)
         continue-on-error: ${{ github.event_name == 'schedule' }}
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          pip install --quiet "yamllint==1.38.0"
-          cfg=.yamllint.yml; [[ -f "$cfg" ]] || cfg=.ci/defaults/yamllint.yml
-          all=true
-          if [[ "$EVENT" =~ ^(pull_request|push)$ && -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then all=false; fi
-          mapfile -t files < <(bash .ci/scripts/changed-files.sh "$BASE" "$all" '\.ya?ml$')
+          pip install --quiet "yamllint==$YAMLLINT_VERSION"
+          cfg=.yamllint.yml; [[ -f "$cfg" ]] || cfg="$RUNNER_TEMP/yamllint.yml"
+          if [[ "$EVENT" =~ ^(pull_request|push)$ && -n "$BASE" && ! "$BASE" =~ ^0+$ ]] \
+             && git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            mapfile -t files < <(git diff --name-only --diff-filter=ACMR "$BASE"...HEAD | grep -E '\.ya?ml$' || true)
+          else
+            mapfile -t files < <(git ls-files | grep -E '\.ya?ml$' || true)
+          fi
           if [[ ${#files[@]} -eq 0 ]]; then echo "No changed YAML."; exit 0; fi
           yamllint -c "$cfg" --strict "${files[@]}"
       - name: kubeconform (schemas for Kubernetes ${{ inputs.kubernetes-version }})
@@ -74,6 +95,6 @@ jobs:
         continue-on-error: ${{ !inputs.kube-linter-blocking || github.event_name == 'schedule' }}
         run: |
           if [[ ! -s "$RUNNER_TEMP/manifests.txt" ]]; then echo "No manifests."; exit 0; fi
-          cfg=.kube-linter.yaml; [[ -f "$cfg" ]] || cfg=.ci/defaults/kube-linter.yaml
+          cfg=.kube-linter.yaml; [[ -f "$cfg" ]] || cfg="$RUNNER_TEMP/kube-linter.yaml"
           mapfile -t files <"$RUNNER_TEMP/manifests.txt"
           docker run --rm -v "$PWD:/src:ro" -w /src "$KUBE_LINTER_IMAGE" lint --config "$cfg" "${files[@]}"

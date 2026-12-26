@@ -1,4 +1,0 @@
-# Used when a repo has no .kube-linter.yaml of its own. Start from kube-linter's defaults;
-# add exclusions here (or in the repo's own file) once the first report is reviewed.
-checks:
-  addAllBuiltIn: false

@@ -5,11 +5,6 @@ name: powershell
 
 on:
   workflow_call:
-    inputs:
-      ci-ref:
-        description: Ref of altneu4/ci-workflows for its scripts (keep equal to the tag you call).
-        type: string
-        default: v1
 
 permissions:
   contents: read
@@ -22,11 +17,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: actions/checkout@v6
-        with:
-          repository: altneu4/ci-workflows
-          ref: ${{ inputs.ci-ref }}
-          path: .ci
       - name: Every script parses
         shell: pwsh
         run: |
@@ -37,17 +27,25 @@ jobs:
             if ($errors) { $bad++; foreach ($e in $errors) { "::error file=$f,line=$($e.Extent.StartLineNumber)::$($e.Message)" } }
           }
           if ($bad) { exit 1 } else { 'All scripts parse.' }
-      - name: PSScriptAnalyzer (changed files; every file on the weekly run)
-        shell: pwsh
-        continue-on-error: ${{ github.event_name == 'schedule' }}
+      - name: Files to analyze
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
+          if [[ "$EVENT" =~ ^(pull_request|push)$ && -n "$BASE" && ! "$BASE" =~ ^0+$ ]] \
+             && git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            git diff --name-only --diff-filter=ACMR "$BASE"...HEAD
+          else
+            git ls-files
+          fi | grep -E '\.ps(m?1|d1)$' >"$RUNNER_TEMP/ps-files.txt" || true
+          echo "$(wc -l <"$RUNNER_TEMP/ps-files.txt") file(s)"
+      - name: PSScriptAnalyzer (changed files; every file on the weekly run)
+        shell: pwsh
+        continue-on-error: ${{ github.event_name == 'schedule' }}
+        run: |
           Set-PSRepository PSGallery -InstallationPolicy Trusted
           Install-Module PSScriptAnalyzer -RequiredVersion 1.23.0 -Scope CurrentUser -Force
-          $all = if ($env:EVENT -in 'pull_request', 'push' -and $env:BASE -and $env:BASE -notmatch '^0+$') { 'false' } else { 'true' }
-          $files = @(bash .ci/scripts/changed-files.sh "$env:BASE" $all '\.ps(m?1|d1)$')
+          $files = @(Get-Content "$env:RUNNER_TEMP/ps-files.txt" | Where-Object { $_ })
           if (-not $files) { 'No changed PowerShell.'; exit 0 }
           $settings = @{}
           if (Test-Path PSScriptAnalyzerSettings.psd1) { $settings.Settings = './PSScriptAnalyzerSettings.psd1' }

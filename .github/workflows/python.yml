@@ -5,10 +5,6 @@ name: python
 on:
   workflow_call:
     inputs:
-      ci-ref:
-        description: Ref of altneu4/ci-workflows for its tools (keep equal to the tag you call).
-        type: string
-        default: v1
       python-version:
         type: string
         default: "3.13"
@@ -28,6 +24,10 @@ on:
 permissions:
   contents: read
 
+env:
+  RUFF_VERSION: "0.17.8"  # renovate: pypi ruff
+  PIP_AUDIT_VERSION: "2.10.1"  # renovate: pypi pip-audit
+
 jobs:
   python:
     name: python (ruff, tests, pip-audit)
@@ -37,21 +37,16 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/checkout@v6
-        with:
-          repository: altneu4/ci-workflows
-          ref: ${{ inputs.ci-ref }}
-          path: .ci
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ inputs.python-version }}
       - name: Tools
-        run: pip install -r "$GITHUB_WORKSPACE/.ci/tools/requirements.txt"
+        run: pip install "ruff==$RUFF_VERSION" "pip-audit==$PIP_AUDIT_VERSION"
       - name: ruff check
-        run: ruff check --output-format=github --exclude .ci .
+        run: ruff check --output-format=github .
       - name: ruff format
         if: inputs.ruff-format
-        run: ruff format --check --exclude .ci .
+        run: ruff format --check .
       - name: Install the project (own venv)
         run: |
           python -m venv "$RUNNER_TEMP/venv"
