@@ -80,14 +80,25 @@ jobs:
           fi
           if [[ ${#files[@]} -eq 0 ]]; then echo "No changed YAML."; exit 0; fi
           yamllint -c "$cfg" --strict "${files[@]}"
+      # Schemas come from GitHub (raw.githubusercontent.com); cached per Kubernetes version
+      # and week, so a GitHub hiccup does not stop the check.
+      - name: Schema cache week
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/kubeconform-cache
+          key: kubeconform-${{ inputs.kubernetes-version }}-${{ steps.week.outputs.week }}
+          restore-keys: kubeconform-${{ inputs.kubernetes-version }}-
       - name: kubeconform (schemas for Kubernetes ${{ inputs.kubernetes-version }})
         env:
           K8S: ${{ inputs.kubernetes-version }}
         run: |
           if [[ ! -s "$RUNNER_TEMP/manifests.txt" ]]; then echo "No manifests."; exit 0; fi
           mapfile -t files <"$RUNNER_TEMP/manifests.txt"
-          docker run --rm -v "$PWD:/src:ro" -w /src "$KUBECONFORM_IMAGE" \
-            -kubernetes-version "$K8S" -strict -summary -output text -ignore-missing-schemas \
+          mkdir -p "$RUNNER_TEMP/kubeconform-cache" && chmod 777 "$RUNNER_TEMP/kubeconform-cache"  # the container user writes here
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/kubeconform-cache:/cache" -w /src "$KUBECONFORM_IMAGE" \
+            -kubernetes-version "$K8S" -strict -summary -output text -ignore-missing-schemas -cache /cache \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             "${files[@]}"

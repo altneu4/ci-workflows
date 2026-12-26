@@ -113,6 +113,21 @@ jobs:
           args=()
           if [[ -n "$TARGET" ]]; then args=(--target "$TARGET"); fi
           docker build -f "$FILE" "${args[@]}" -t "ci/$NAME:test" "$CTX"
+      # Trivy's vulnerability database (from ghcr.io) is cached per day. When today's download
+      # fails, the scan below uses the newest cached copy instead of failing the run.
+      - name: Trivy database date
+        id: trivydb
+        run: echo "day=$(date -u +%F)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: trivy-db-${{ steps.trivydb.outputs.day }}
+          restore-keys: trivy-db-
+      - name: Update the Trivy database
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          docker run --rm -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" "$TRIVY_IMAGE" image --download-db-only
       - name: Trivy (HIGH/CRITICAL with a fix)
         continue-on-error: ${{ github.event_name == 'schedule' || steps.scope.outputs.own != 'true' }}
         env:
@@ -122,8 +137,8 @@ jobs:
           docker save "ci/$NAME:test" -o "$RUNNER_TEMP/image.tar"
           ignore=()
           if [[ -f "$CTX/.trivyignore" ]]; then ignore=(--ignorefile "/src/$CTX/.trivyignore"); fi
-          docker run --rm -v "$RUNNER_TEMP:/in" -v "$PWD:/src:ro" "$TRIVY_IMAGE" \
-            image --input /in/image.tar --scanners vuln \
+          docker run --rm -v "$RUNNER_TEMP:/in" -v "$PWD:/src:ro" -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            "$TRIVY_IMAGE" image --input /in/image.tar --scanners vuln --skip-db-update \
             --severity HIGH,CRITICAL --ignore-unfixed "${ignore[@]}" \
             --format json --output /in/trivy.json
           jq -r '.Results[]? | .Target as $t | .Vulnerabilities[]?
