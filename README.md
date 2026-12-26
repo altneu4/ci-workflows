@@ -8,7 +8,7 @@ run looks at every file and only reports, and a `ci-ok` job is the one required 
 ## Workflows
 
 | Workflow | Checks |
-|---|---|
+| --- | --- |
 | `basics.yml` | gitleaks (secret scan), pre-commit file hygiene, Renovate config |
 | `python.yml` | ruff, pytest (when tests exist), pip-audit of the project's dependencies |
 | `docker.yml` | every Dockerfile: hadolint, build, Trivy (blocks only when the change touched that image) |

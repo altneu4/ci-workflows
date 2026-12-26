@@ -79,7 +79,10 @@ jobs:
       - uses: actions/checkout@v6
       - id: find
         run: |
-          f="$(ls renovate.json renovate.json5 .github/renovate.json .renovaterc.json 2>/dev/null | head -1 || true)"
+          f=""
+          for c in renovate.json renovate.json5 .github/renovate.json .renovaterc.json; do
+            if [[ -f "$c" ]]; then f="$c"; break; fi
+          done
           echo "file=$f" >>"$GITHUB_OUTPUT"
           [[ -n "$f" ]] || echo "No Renovate config in this repo."
       - if: steps.find.outputs.file != ''
