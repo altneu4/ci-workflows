@@ -12,6 +12,10 @@ on:
         description: Folder with the Python project (pyproject.toml or requirements.txt).
         type: string
         default: "."
+      ruff:
+        description: Run ruff check (off for repos whose own CI already runs ruff).
+        type: boolean
+        default: true
       ruff-format:
         description: Also require ruff format (off until a repo has been formatted once).
         type: boolean
@@ -43,9 +47,10 @@ jobs:
       - name: Tools
         run: pip install "ruff==$RUFF_VERSION" "pip-audit==$PIP_AUDIT_VERSION"
       - name: ruff check
+        if: inputs.ruff
         run: ruff check --output-format=github .
       - name: ruff format
-        if: inputs.ruff-format
+        if: inputs.ruff && inputs.ruff-format
         run: ruff format --check .
       - name: Install the project (own venv)
         run: |

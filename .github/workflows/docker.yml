@@ -5,6 +5,15 @@ name: docker
 
 on:
   workflow_call:
+    inputs:
+      context:
+        description: Build context for every image (default, empty, is each Dockerfile's own folder).
+        type: string
+        default: ""
+      target:
+        description: Stage to build and scan (default, empty, is the last stage).
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -23,10 +32,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - id: find
+        env:
+          CONTEXT: ${{ inputs.context }}
         run: |
           images="$(git ls-files | grep -E '(^|/)Dockerfile[^/]*$' | while read -r f; do
-            ctx="$(dirname "$f")"
-            name="$(basename "$(realpath "$ctx")")"
+            ctx="${CONTEXT:-$(dirname "$f")}"
+            name="$(basename "$(realpath "$(dirname "$f")")")"
             [[ "$(basename "$f")" == Dockerfile ]] || name="$name-$(basename "$f" | sed 's/^Dockerfile[.-]*//')"
             jq -cn --arg f "$f" --arg c "$ctx" --arg n "$(echo "$name" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9.\n-' '-')" \
               '{file: $f, context: $c, name: $n}'
@@ -75,7 +86,11 @@ jobs:
           FILE: ${{ matrix.file }}
           CTX: ${{ matrix.context }}
           NAME: ${{ matrix.name }}
-        run: docker build -f "$FILE" -t "ci/$NAME:test" "$CTX"
+          TARGET: ${{ inputs.target }}
+        run: |
+          args=()
+          if [[ -n "$TARGET" ]]; then args=(--target "$TARGET"); fi
+          docker build -f "$FILE" "${args[@]}" -t "ci/$NAME:test" "$CTX"
       - name: Trivy (HIGH/CRITICAL with a fix)
         continue-on-error: ${{ github.event_name == 'schedule' || steps.scope.outputs.own != 'true' }}
         env:
